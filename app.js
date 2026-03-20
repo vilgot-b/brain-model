@@ -1,183 +1,233 @@
-// 3D Brain Viewer Application
+// 3D Brain Explorer
 (function () {
     'use strict';
 
     // State
-    let currentModel = 'limbic';
-    let selectedRegion = null;
+    let selectedRegion = null; // { catIdx, itemIdx }
 
-    // DOM Elements
+    // DOM
     const viewer = document.getElementById('sketchfabViewer');
     const viewerLoading = document.getElementById('viewerLoading');
-    const modelCards = document.querySelectorAll('.model-card');
-    const regionList = document.getElementById('regionList');
+    const regionCategories = document.getElementById('regionCategories');
     const regionDetail = document.getElementById('regionDetail');
+    const detailAccent = document.getElementById('detailAccent');
     const detailTitle = document.getElementById('detailTitle');
+    const detailBrief = document.getElementById('detailBrief');
     const detailDesc = document.getElementById('detailDesc');
     const detailFacts = document.getElementById('detailFacts');
     const closeDetail = document.getElementById('closeDetail');
+    const searchInput = document.getElementById('searchInput');
     const helpBtn = document.getElementById('helpBtn');
     const helpModal = document.getElementById('helpModal');
     const closeHelp = document.getElementById('closeHelp');
     const fullscreenBtn = document.getElementById('fullscreenBtn');
     const controlsHint = document.getElementById('controlsHint');
+    const viewerContainer = document.getElementById('viewerContainer');
 
-    // Initialize
     function init() {
-        loadModel(currentModel);
+        loadModel();
+        renderCategories();
         bindEvents();
-        // Auto-hide controls hint after 8 seconds
+
+        // Fade out controls hint
         setTimeout(() => {
             controlsHint.style.opacity = '0';
-            setTimeout(() => {
-                controlsHint.style.display = 'none';
-            }, 400);
-        }, 8000);
+            setTimeout(() => { controlsHint.style.display = 'none'; }, 500);
+        }, 7000);
     }
 
-    // Load a Sketchfab model
-    function loadModel(modelKey) {
-        const model = BRAIN_MODELS[modelKey];
-        if (!model) return;
-
-        currentModel = modelKey;
-        selectedRegion = null;
-
-        // Show loading
+    // Load the single Sketchfab model
+    function loadModel() {
         viewerLoading.classList.remove('hidden');
-
-        // Set iframe src
-        viewer.src = model.embedUrl;
-
-        // Hide loading when iframe loads
+        viewer.src = BRAIN_MODEL.embedUrl;
         viewer.onload = () => {
-            setTimeout(() => {
-                viewerLoading.classList.add('hidden');
-            }, 500);
+            setTimeout(() => { viewerLoading.classList.add('hidden'); }, 400);
         };
-
-        // Update active model card
-        modelCards.forEach(card => {
-            card.classList.toggle('active', card.dataset.model === modelKey);
-        });
-
-        // Render region list
-        renderRegions(model.regions);
-
-        // Hide detail panel
-        regionDetail.classList.remove('visible');
     }
 
-    // Render brain region list
-    function renderRegions(regions) {
-        regionList.innerHTML = '';
-        regions.forEach((region, index) => {
-            const item = document.createElement('div');
-            item.className = 'region-item';
-            item.dataset.index = index;
-            item.innerHTML = `
-                <div class="region-dot" style="background: ${region.color}"></div>
-                <div>
-                    <div class="region-name">${region.name}</div>
-                    <div class="region-brief">${region.brief}</div>
-                </div>
+    // Render all categories and region items
+    function renderCategories(filter) {
+        regionCategories.innerHTML = '';
+        const query = (filter || '').toLowerCase().trim();
+        let totalVisible = 0;
+
+        BRAIN_REGIONS.forEach((cat, catIdx) => {
+            const catEl = document.createElement('div');
+            catEl.className = 'category open';
+            catEl.dataset.catIdx = catIdx;
+
+            // Filter items
+            const matchingItems = cat.items.filter(item =>
+                !query || item.name.toLowerCase().includes(query) || item.brief.toLowerCase().includes(query)
+            );
+
+            if (matchingItems.length === 0) return;
+            totalVisible += matchingItems.length;
+
+            // Header
+            const header = document.createElement('button');
+            header.className = 'category-header';
+            header.innerHTML = `
+                <span>${cat.category}</span>
+                <svg class="category-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="6 9 12 15 18 9"/>
+                </svg>
             `;
-            item.addEventListener('click', () => selectRegion(index));
-            regionList.appendChild(item);
+            header.addEventListener('click', () => {
+                catEl.classList.toggle('open');
+            });
+
+            // Items container
+            const itemsEl = document.createElement('div');
+            itemsEl.className = 'category-items';
+
+            matchingItems.forEach(item => {
+                const origIdx = cat.items.indexOf(item);
+                const el = document.createElement('div');
+                el.className = 'region-item';
+                el.dataset.catIdx = catIdx;
+                el.dataset.itemIdx = origIdx;
+
+                if (selectedRegion && selectedRegion.catIdx === catIdx && selectedRegion.itemIdx === origIdx) {
+                    el.classList.add('active');
+                }
+
+                el.innerHTML = `
+                    <div class="region-dot" style="background: ${item.color}; color: ${item.color}"></div>
+                    <div class="region-info">
+                        <div class="region-name">${highlightMatch(item.name, query)}</div>
+                        <div class="region-brief">${item.brief}</div>
+                    </div>
+                `;
+                el.addEventListener('click', () => selectRegion(catIdx, origIdx));
+                itemsEl.appendChild(el);
+            });
+
+            catEl.appendChild(header);
+            catEl.appendChild(itemsEl);
+            regionCategories.appendChild(catEl);
         });
+
+        if (totalVisible === 0) {
+            const noResults = document.createElement('div');
+            noResults.className = 'no-results';
+            noResults.textContent = 'No regions found';
+            regionCategories.appendChild(noResults);
+        }
+    }
+
+    // Highlight matching text in search
+    function highlightMatch(text, query) {
+        if (!query) return text;
+        const idx = text.toLowerCase().indexOf(query);
+        if (idx === -1) return text;
+        const before = text.slice(0, idx);
+        const match = text.slice(idx, idx + query.length);
+        const after = text.slice(idx + query.length);
+        return `${before}<strong style="color:#fff">${match}</strong>${after}`;
     }
 
     // Select a brain region
-    function selectRegion(index) {
-        const model = BRAIN_MODELS[currentModel];
-        const region = model.regions[index];
+    function selectRegion(catIdx, itemIdx) {
+        const region = BRAIN_REGIONS[catIdx].items[itemIdx];
         if (!region) return;
 
-        selectedRegion = index;
+        // Toggle if already selected
+        if (selectedRegion && selectedRegion.catIdx === catIdx && selectedRegion.itemIdx === itemIdx) {
+            closeRegionDetail();
+            return;
+        }
 
-        // Update active state
-        document.querySelectorAll('.region-item').forEach((item, i) => {
-            item.classList.toggle('active', i === index);
+        selectedRegion = { catIdx, itemIdx };
+
+        // Update active states
+        document.querySelectorAll('.region-item').forEach(el => {
+            const matches = parseInt(el.dataset.catIdx) === catIdx && parseInt(el.dataset.itemIdx) === itemIdx;
+            el.classList.toggle('active', matches);
         });
 
-        // Show detail panel
+        // Populate detail
+        detailAccent.style.background = `linear-gradient(90deg, ${region.color}, ${region.color}44)`;
         detailTitle.textContent = region.name;
+        detailTitle.style.color = region.color;
+        detailBrief.textContent = region.brief;
+        detailBrief.style.color = region.color;
         detailDesc.textContent = region.description;
 
-        // Render facts
         detailFacts.innerHTML = '';
         region.facts.forEach(fact => {
-            const factEl = document.createElement('div');
-            factEl.className = 'fact-item';
-            factEl.innerHTML = `
-                <svg class="fact-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="${region.color}" stroke-width="2">
+            const el = document.createElement('div');
+            el.className = 'fact-item';
+            el.innerHTML = `
+                <svg class="fact-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="${region.color}" stroke-width="2.5">
                     <polyline points="20 6 9 17 4 12"/>
                 </svg>
                 <span>${fact}</span>
             `;
-            detailFacts.appendChild(factEl);
+            detailFacts.appendChild(el);
         });
 
         regionDetail.classList.add('visible');
     }
 
-    // Bind events
-    function bindEvents() {
-        // Model card clicks
-        modelCards.forEach(card => {
-            card.addEventListener('click', () => {
-                loadModel(card.dataset.model);
-            });
-        });
+    // Close detail panel
+    function closeRegionDetail() {
+        selectedRegion = null;
+        regionDetail.classList.remove('visible');
+        document.querySelectorAll('.region-item').forEach(el => el.classList.remove('active'));
+    }
 
-        // Close detail panel
-        closeDetail.addEventListener('click', () => {
-            regionDetail.classList.remove('visible');
-            selectedRegion = null;
-            document.querySelectorAll('.region-item').forEach(item => {
-                item.classList.remove('active');
-            });
+    // Bind all events
+    function bindEvents() {
+        // Close detail
+        closeDetail.addEventListener('click', closeRegionDetail);
+
+        // Search
+        searchInput.addEventListener('input', () => {
+            renderCategories(searchInput.value);
         });
 
         // Help modal
-        helpBtn.addEventListener('click', () => {
-            helpModal.classList.add('visible');
-        });
-
-        closeHelp.addEventListener('click', () => {
-            helpModal.classList.remove('visible');
-        });
-
+        helpBtn.addEventListener('click', () => helpModal.classList.add('visible'));
+        closeHelp.addEventListener('click', () => helpModal.classList.remove('visible'));
         helpModal.addEventListener('click', (e) => {
-            if (e.target === helpModal) {
-                helpModal.classList.remove('visible');
-            }
+            if (e.target === helpModal) helpModal.classList.remove('visible');
         });
 
-        // Fullscreen toggle
+        // Fullscreen
         fullscreenBtn.addEventListener('click', toggleFullscreen);
 
-        // Keyboard shortcuts
+        // Keyboard
         document.addEventListener('keydown', (e) => {
+            if (e.target.tagName === 'INPUT') {
+                if (e.key === 'Escape') {
+                    searchInput.blur();
+                    searchInput.value = '';
+                    renderCategories();
+                }
+                return;
+            }
             if (e.key === 'Escape') {
                 helpModal.classList.remove('visible');
-                const container = document.querySelector('.viewer-container');
-                if (container.classList.contains('fullscreen')) {
-                    container.classList.remove('fullscreen');
+                if (viewerContainer.classList.contains('fullscreen')) {
+                    viewerContainer.classList.remove('fullscreen');
+                } else {
+                    closeRegionDetail();
                 }
             }
-            if (e.key === 'f' && !e.ctrlKey && !e.metaKey && e.target.tagName !== 'INPUT') {
+            if (e.key === 'f' && !e.ctrlKey && !e.metaKey) {
                 toggleFullscreen();
+            }
+            if (e.key === '/' && !e.ctrlKey && !e.metaKey) {
+                e.preventDefault();
+                searchInput.focus();
             }
         });
     }
 
-    // Toggle fullscreen
     function toggleFullscreen() {
-        const container = document.querySelector('.viewer-container');
-        container.classList.toggle('fullscreen');
+        viewerContainer.classList.toggle('fullscreen');
     }
 
-    // Start
     init();
 })();
